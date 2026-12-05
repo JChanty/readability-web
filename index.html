@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>代码可读性检查</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <path d="m9 15 2 2 4-4"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title-row">
+            <h1>代码可读性检查</h1>
+            <span id="mode-badge" class="badge badge-neutral">检测运行模式…</span>
+          </div>
+          <p class="brand-subtitle">模板式注释与占位命名仅作为人工复核线索，不能用于判断代码作者。</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <span id="compare-badge" class="badge badge-info hidden"></span>
+        <button id="btn-compare" class="btn btn-secondary" type="button" title="加载旧 JSON 报告进行对比">
+          对比旧报告
+        </button>
+        <button id="btn-import-json" class="btn btn-secondary" type="button" title="导入已导出的可读性 JSON 报告">
+          导入 JSON
+        </button>
+        <button id="btn-export-json" class="btn btn-secondary" type="button" disabled>
+          导出 JSON
+        </button>
+        <button id="btn-export-md" class="btn btn-secondary" type="button" disabled>
+          导出 Markdown
+        </button>
+        <button id="btn-theme" class="btn btn-ghost" type="button" title="切换深浅色主题">
+          <span id="theme-label">深色模式</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Hidden File Inputs -->
+    <input id="input-compare-file" type="file" accept=".json,application/json" class="hidden" />
+    <input id="input-import-json" type="file" accept=".json,application/json" class="hidden" />
+    <input id="input-webkit-dir" type="file" webkitdirectory multiple class="hidden" />
+
+    <!-- Scan Control Card -->
+    <section class="card scan-card">
+      <div class="scan-row">
+        <label class="scan-label" for="dir-input">扫描目录</label>
+        <div class="scan-input-wrap">
+          <input id="dir-input" class="input" type="text" placeholder="输入项目根目录路径，例如 C:\...\WOT 1115" spellcheck="false" />
+        </div>
+        <button id="btn-browse" class="btn btn-secondary" type="button">选择目录</button>
+        <button id="btn-scan" class="btn btn-primary" type="button">重新扫描 (F5)</button>
+      </div>
+      <div id="recent-dirs-bar" class="recent-dirs hidden">
+        <span class="recent-label">快速切换：</span>
+        <div id="recent-chips" class="recent-chips"></div>
+      </div>
+      <div id="scan-progress" class="progress-track hidden" role="progressbar" aria-label="正在扫描">
+        <div class="progress-bar"></div>
+      </div>
+    </section>
+
+    <!-- 4-Card KPI Strip -->
+    <section class="kpi-grid" aria-label="核心指标">
+      <article class="card kpi-card" data-accent="blue">
+        <div class="kpi-bar"></div>
+        <div class="kpi-body">
+          <div class="kpi-title">已审查文件</div>
+          <div id="kpi-val-0" class="kpi-value">—</div>
+          <div id="kpi-sub-0" class="kpi-sub">等待扫描</div>
+        </div>
+      </article>
+
+      <article id="kpi-score-card" class="card kpi-card" data-accent="blue">
+        <div class="kpi-bar"></div>
+        <div class="kpi-body">
+          <div class="kpi-title">源码可读性负担分</div>
+          <div class="kpi-value-row">
+            <span id="kpi-val-1" class="kpi-value">—</span>
+            <span id="kpi-delta-1" class="delta-pill hidden"></span>
+          </div>
+          <div id="kpi-sub-1" class="kpi-sub">等待扫描</div>
+        </div>
+      </article>
+
+      <article class="card kpi-card" data-accent="purple">
+        <div class="kpi-bar"></div>
+        <div class="kpi-body">
+          <div class="kpi-title">AI 风格线索文件</div>
+          <div id="kpi-val-2" class="kpi-value">—</div>
+          <div id="kpi-sub-2" class="kpi-sub">等待扫描</div>
+        </div>
+      </article>
+
+      <article class="card kpi-card" data-accent="amber">
+        <div class="kpi-bar"></div>
+        <div class="kpi-body">
+          <div class="kpi-title">最高频命中规则</div>
+          <div id="kpi-val-3" class="kpi-value kpi-value-text">—</div>
+          <div id="kpi-sub-3" class="kpi-sub">等待扫描</div>
+        </div>
+      </article>
+    </section>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Top: File Audit Table -->
+      <section class="card files-card">
+        <div class="filter-bar">
+          <div class="search-box">
+            <svg class="search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input id="search-input" class="input input-search" type="text" placeholder="筛选文件路径… (Ctrl+F)" spellcheck="false" />
+            <button id="btn-clear-search" class="clear-btn hidden" type="button" title="清空筛选">×</button>
+          </div>
+
+          <div class="segmented" role="group" aria-label="文件分类筛选">
+            <button class="seg-btn active" data-kind="all" type="button">全部</button>
+            <button class="seg-btn" data-kind="源码" type="button">仅源码</button>
+            <button class="seg-btn" data-kind="配置与资源" type="button">仅配置</button>
+          </div>
+
+          <select id="lang-select" class="select" aria-label="语言筛选">
+            <option value="">全部语言 / 类型</option>
+          </select>
+
+          <select id="rule-select" class="select" aria-label="规则筛选">
+            <option value="">全部规则</option>
+          </select>
+
+          <label class="checkbox-pill">
+            <input id="chk-only-issues" type="checkbox" />
+            <span>仅有问题</span>
+          </label>
+          <label class="checkbox-pill">
+            <input id="chk-only-signals" type="checkbox" />
+            <span>仅有 AI 线索</span>
+          </label>
+
+          <span id="filter-count" class="count-badge">—</span>
+        </div>
+
+        <div class="table-header-grid file-grid" id="file-table-head">
+          <button class="th sortable align-left" data-col="path" type="button">文件路径 <span class="sort-arrow"></span></button>
+          <button class="th sortable align-left" data-col="language" type="button">语言 / 类型 <span class="sort-arrow"></span></button>
+          <button class="th sortable align-right" data-col="code_lines" type="button">代码行 <span class="sort-arrow"></span></button>
+          <button class="th sortable align-right" data-col="style_score" type="button">AI 线索分 <span class="sort-arrow"></span></button>
+          <button class="th sortable align-right" data-col="style_hits" type="button">线索数 <span class="sort-arrow"></span></button>
+          <button class="th sortable align-right" data-col="points" type="button">问题点 <span class="sort-arrow"></span></button>
+          <button class="th sortable align-right" data-col="score" type="button">负担分 <span class="sort-arrow"></span></button>
+          <div class="th align-center">操作</div>
+        </div>
+
+        <div id="file-viewport" class="virtual-viewport" tabindex="0">
+          <div id="file-spacer" class="virtual-spacer">
+            <div id="file-rows" class="virtual-rows"></div>
+          </div>
+          <div id="file-empty" class="empty-state">
+            <span>选择或扫描目录以查看文件审查列表</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bottom: 3-Tab Inspector -->
+      <section class="card inspector-card">
+        <div class="tabs-bar" role="tablist">
+          <button class="tab-btn active" data-tab="details" role="tab" aria-selected="true" type="button">问题明细与代码预览</button>
+          <button class="tab-btn" data-tab="distribution" role="tab" aria-selected="false" type="button">规则与类型分布</button>
+          <button id="tab-btn-overview" class="tab-btn" data-tab="overview" role="tab" aria-selected="false" type="button">扫描概览与异常</button>
+        </div>
+
+        <!-- Tab 1: Findings + Code Preview -->
+        <div id="tab-details" class="tab-panel active">
+          <div class="split-pane">
+            <div class="pane-left">
+              <div class="pane-head">
+                <div id="details-title" class="pane-title">请选择上方文件查看问题明细</div>
+                <div class="pane-actions">
+                  <button id="btn-copy-rel" class="btn btn-xs btn-ghost" type="button" disabled>复制路径</button>
+                  <button id="btn-open-selected" class="btn btn-xs btn-secondary" type="button" disabled>打开文件</button>
+                  <button id="btn-reveal-selected" class="btn btn-xs btn-secondary" type="button" disabled>资源管理器定位</button>
+                </div>
+              </div>
+              <div class="detail-table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th class="col-line">行号</th>
+                      <th class="col-rule">命中规则</th>
+                      <th class="col-pts">扣分</th>
+                      <th class="col-ai">AI 线索</th>
+                      <th>说明（双击复制 path:line）</th>
+                    </tr>
+                  </thead>
+                  <tbody id="detail-tbody"></tbody>
+                </table>
+                <div id="detail-empty" class="empty-state compact">暂无选定文件或该文件无命中问题</div>
+              </div>
+            </div>
+
+            <div class="pane-right">
+              <div class="pane-head">
+                <div id="preview-title" class="pane-title">代码预览</div>
+                <div class="pane-actions">
+                  <button id="btn-copy-loc" class="btn btn-xs btn-ghost" type="button" disabled>复制 path:line</button>
+                </div>
+              </div>
+              <div id="code-preview" class="code-viewer" tabindex="0">
+                <div class="empty-state compact">选择文件以预览源码上下文</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Rule Chart + Languages Breakdown -->
+        <div id="tab-distribution" class="tab-panel">
+          <div class="dist-grid">
+            <div class="dist-box">
+              <div class="pane-head">
+                <div class="pane-title">规则命中分布（点击规则条可快速筛选）</div>
+              </div>
+              <div id="rule-chart" class="rule-chart">
+                <div class="empty-state compact">暂无数据</div>
+              </div>
+            </div>
+            <div class="dist-box">
+              <div class="pane-head">
+                <div class="pane-title">语言与文件类型统计（点击行可快速筛选）</div>
+              </div>
+              <div class="detail-table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>语言 / 类型</th>
+                      <th class="align-center">分类</th>
+                      <th class="align-right">文件数</th>
+                      <th class="align-right">代码行</th>
+                      <th class="align-right">问题点</th>
+                      <th class="align-right">负担分</th>
+                    </tr>
+                  </thead>
+                  <tbody id="lang-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Overview & Errors -->
+        <div id="tab-overview" class="tab-panel">
+          <div class="overview-wrap">
+            <div id="overview-meta" class="meta-grid">
+              <div class="empty-state compact">等待扫描数据</div>
+            </div>
+            <div class="errors-box">
+              <div class="pane-head">
+                <div class="pane-title">读取失败的文件列表</div>
+              </div>
+              <div class="detail-table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th style="width: 42%;">文件路径</th>
+                      <th>错误信息</th>
+                    </tr>
+                  </thead>
+                  <tbody id="error-tbody"></tbody>
+                </table>
+                <div id="error-empty" class="empty-state compact">无读取失败的文件</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer Status Bar -->
+    <footer class="status-bar">
+      <span id="status-text">正在初始化…</span>
+      <span class="status-shortcuts">F5 重新扫描 · Ctrl+F 搜索文件 · 双击文件行打开 · 双击明细复制行定位</span>
+    </footer>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
