@@ -15,10 +15,14 @@ from code_readability_languages import CONFIG_LANGUAGES, extra_findings, read_do
 RULES = {
     "COMMENT_LONG": ("冗长注释", 2),
     "COMMENT_HISTORY": ("修改记录式注释", 1),
+    "COMMENT_BANNER": ("装饰性分隔横幅", 1),
     "COMMENT_CODE": ("被注释掉的代码", 1),
     "NAME_OPAQUE": ("含义不清的名称", 2),
+    "NAME_LEADING_UNDERSCORE": ("前导下划线变量名", 1),
+    "NAME_ALL_CAPS": ("全大写变量或常量", 1),
     "CHECK_REDUNDANT": ("明显冗余的判断", 3),
-    "LINE_DENSE": ("同一行有多条语句", 1),
+    "NESTING_DEEP": ("嵌套层级过深", 2),
+    "LINE_DENSE": ("晦涩单行或多语句", 1),
     "FUNC_UNUSED": ("未见引用的小函数", 2),
     "FUNC_LOW_USE": ("调用一到两次的小函数", 1),
 }
@@ -34,8 +38,13 @@ _make_visible _enable_plugin _disable_plugin _recognize _recognize_path _script_
 CALLBACK_PREFIXES = ("_on_", "_get_", "_set_", "_forward_", "_export_", "_import_",
                      "_validate_", "_parse_", "_property_", "_rpc_")
 OPAQUE_NAMES = set("""
-aa aaa bb cc dd tt tmp tmp1 temp1 xxx zzz foo bar baz tugg sha sg ww bbb
+aa aaa bb cc dd tt tmp tmp1 tmp2 temp temp1 temp2 flag flag1 flag2 val1 val2
+data data1 data2 item2 obj1 obj2 xxx zzz foo bar baz tugg sha sg ww bbb
 """.split())
+NUMBERED_PLACEHOLDER = re.compile(
+    r"^(?:tmp|temp|val|var|item|flag|data|obj|res|ret|num|str|arr|list|dict)\d+$",
+    re.I,
+)
 SHORT_MATH_NAMES = set("x y z w u v i j k n r t a b d g p".split())
 LEXICAL = re.compile(
     r"(?P<string>\"\"\"[\s\S]*?\"\"\"|'''[\s\S]*?'''|"
@@ -46,16 +55,22 @@ IDENTIFIER = re.compile(r"\b[A-Za-z_]\w*\b")
 FUNCTION = re.compile(
     r"(?m)^(?P<indent>[ \t]*)(?:static[ \t]+)?func[ \t]+(?P<name>[A-Za-z_]\w*)[ \t]*\("
 )
-VARIABLE = re.compile(r"\bvar[ \t]+(?P<name>[A-Za-z_]\w*)")
+DECL_VARIABLE = re.compile(r"\b(?P<kind>var|const)[ \t]+(?P<name>[A-Za-z_]\w*)")
 CODE_COMMENT = re.compile(
-    r"^(?:(?:@onready\s+|static\s+)?(?:var|const|func)\s+\w+|"
-    r"(?:if|elif|for|while)\s+.+:|(?:[\w.$%/]+)\s*(?:\+=|-=|:=|=(?!=))\s*\S|"
+    r"^(?:(?:@onready\s+|static\s+)?(?:var|const|let|func|function)\s+\w+|"
+    r"(?:if|elif|for|while)\s+.+[:{]|return\s+\S|"
+    r"(?:[\w.$%/]+)\s*(?:\+=|-=|:=|=(?!=))\s*\S|"
     r"\$[\w/]+(?:\.\w+)+\(.+\))"
 )
+BANNER_COMMENT = re.compile(
+    r"^[=\-*~#─━═_+·•]{5,}(?:[ \t]+.{1,40}[ \t]+[=\-*~#─━═_+·•]{5,})?$"
+)
 HISTORY_COMMENT = re.compile(
-    r"^[★◆✅ ]*(?:(?:关键|核心|本次)?(?:修改|改动|新增|优化|修复)[：:]|"
+    r"^(?:[★◆✅ ]*(?:(?:关键|核心|本次)?(?:修改|改动|新增|优化|修复)[：:]|"
     r"【新增】|(?:这里|现在|原来).{0,12}(?:改成|改为|替换)|"
-    r"(?:删掉|删除了|已删除|新增变量|替换原有))"
+    r"(?:删掉|删除了|已删除|新增变量|替换原有))|"
+    r"\(?\d{4}[-/.]\d{1,2}(?:[-/.]\d{1,2})?\)?[ \t]*(?:修复|修改|新增|改动|优化|调整|重构|fix|fixed|update|updated|change|changed|refactor))",
+    re.I,
 )
 REDUNDANT_TESTS = (
     (re.compile(r"(?<![.\w])(?P<n>[A-Za-z_]\w*)[ \t]*!=[ \t]*null[ \t]+and[ \t]+is_instance_valid\([ \t]*(?P=n)[ \t]*\)"),
@@ -70,10 +85,12 @@ REDUNDANT_TESTS = (
      "is 类型判断已排除 null"),
     (re.compile(r"(?<!not )(?<![.\w])(?P<n>[A-Za-z_]\w*)[ \t]+(?:and|or)[ \t]+(?P=n)(?=[ \t]*[:)]?[ \t]*$)"),
      "重复检查同一个变量"),
+    (re.compile(r"(?<![=!<>])(?:==|!=)[ \t]*(?:true|false)\b"),
+     "无需与布尔常量比较，可直接写条件表达式"),
     (re.compile(r"^[ \t]*(?:if|elif)[ \t]+(?:true|false)[ \t]*:"),
      "条件为布尔常量"),
 )
-MODEL = "code-readability-v2"
+MODEL = "code-readability-v3"
 
 
 @dataclass(frozen=True)
@@ -168,6 +185,11 @@ def comment_findings(script):
             yield from finish_block()
             block.clear()
             continue
+        if not comment.startswith("##") and BANNER_COMMENT.match(body):
+            yield line, "COMMENT_BANNER", body[:70]
+            yield from finish_block()
+            block.clear()
+            continue
         if not comment.startswith("##") and CODE_COMMENT.match(body):
             yield line, "COMMENT_CODE", body[:70]
             yield from finish_block()
@@ -251,7 +273,9 @@ def opaque_name(name, context):
     bare = name.strip("_")
     if bare == "bar" and re.search(r"\b(?:Texture)?ProgressBar\b", context):
         return False
-    if bare.lower() in OPAQUE_NAMES:
+    if bare.lower() in OPAQUE_NAMES or NUMBERED_PLACEHOLDER.match(bare):
+        return True
+    if len(bare) >= 36 or len([part for part in bare.split("_") if part]) >= 6:
         return True
     if len(bare) == 1 and bare.isalpha():
         if bare in SHORT_MATH_NAMES and (
@@ -264,10 +288,30 @@ def opaque_name(name, context):
     return bool(re.fullmatch(r"([a-z])\1{2,}", bare))
 
 
+def leading_underscore_name(name):
+    return name.startswith("_") and name != "_" and not (name.startswith("__") and name.endswith("__"))
+
+
+def all_caps_name(name):
+    return bool(re.fullmatch(r"[A-Z][A-Z0-9_]+", name)) and sum(ch.isupper() for ch in name) >= 2
+
+
 def code_findings(script, methods):
+    seen_leading = set()
+    seen_caps = set()
+    prev_non_empty = ""
     for line_number, line in enumerate(script.lines, 1):
-        for variable in VARIABLE.finditer(line):
+        exported = "@export" in line or ("@export" in prev_non_empty and not DECL_VARIABLE.search(prev_non_empty))
+        for variable in DECL_VARIABLE.finditer(line):
+            kind = variable["kind"]
             name = variable["name"]
+            if not exported and leading_underscore_name(name) and name not in seen_leading:
+                seen_leading.add(name)
+                yield line_number, "NAME_LEADING_UNDERSCORE", f"变量 {name}（建议去掉前导下划线）"
+            if not exported and all_caps_name(name) and name not in seen_caps:
+                seen_caps.add(name)
+                label = "常量" if kind == "const" else "变量"
+                yield line_number, "NAME_ALL_CAPS", f"{label} {name}（建议改用小写蛇形命名）"
             if opaque_name(name, line.strip()):
                 yield line_number, "NAME_OPAQUE", f"变量 {name}"
         for rule, detail in REDUNDANT_TESTS:
@@ -275,12 +319,40 @@ def code_findings(script, methods):
                 yield line_number, "CHECK_REDUNDANT", detail
         if re.search(r";[ \t]*\S", line):
             yield line_number, "LINE_DENSE", "请用独立行展示每条语句"
+        if re.search(r"\bif\b[^\n]+\belse\b[^\n]+\bif\b[^\n]+\belse\b", line):
+            yield line_number, "LINE_DENSE", "单行多层条件表达式，建议拆为清晰分支"
+        if line.strip():
+            prev_non_empty = line
     for method in methods:
         for line_number, name in method.parameters:
             if not callback(method.name) and opaque_name(name, " ".join(method.body[:2])):
                 yield line_number, "NAME_OPAQUE", f"{method.name} 的参数 {name}"
         if not callback(method.name) and opaque_name(method.name, ""):
             yield method.line, "NAME_OPAQUE", f"函数 {method.name}"
+
+        header_line = script.lines[method.line - 1]
+        func_indent = len(header_line.expandtabs(4)) - len(header_line.lstrip().expandtabs(4))
+        diffs = []
+        for body_line in script.lines[method.line : method.end_line]:
+            stripped = body_line.lstrip()
+            if not stripped:
+                continue
+            indent = len(body_line.expandtabs(4)) - len(stripped.expandtabs(4))
+            if indent > func_indent:
+                diffs.append(indent - func_indent)
+        step = max(2, min(diffs)) if diffs else 4
+        in_deep = False
+        for offset, body_line in enumerate(script.lines[method.line : method.end_line], method.line + 1):
+            stripped = body_line.lstrip()
+            if not stripped:
+                continue
+            indent = len(body_line.expandtabs(4)) - len(stripped.expandtabs(4))
+            depth = max(0, (indent - func_indent) // step)
+            if depth <= 3:
+                in_deep = False
+            elif depth >= 4 and not in_deep and re.match(r"^(?:if|elif|for|while|match)\b", stripped):
+                in_deep = True
+                yield offset, "NESTING_DEEP", f"控制流嵌套达 {depth} 层（建议 ≤ 3 层，可用早退守卫拍平）"
 
 
 def low_usage_findings(scripts, methods_by_path, protected_names):
@@ -401,7 +473,7 @@ def report_project(root, scopes):
         if script := gd_by_path.get(doc.path):
             located = (*comment_findings(script), *code_findings(script, methods_by_path[doc.path]))
         else:
-            located = (*comment_findings(doc), *extra_findings(doc, opaque_name))
+            located = (*comment_findings(doc), *extra_findings(doc, opaque_name, leading_underscore_name, all_caps_name))
         for line, rule, detail in located:
             findings.append(Finding(doc.path, line, rule, RULES[rule][1], detail))
     usage = [*low_usage_findings(gd_scripts, methods_by_path, gd_protected_names),

@@ -22,8 +22,12 @@ APP_DIR = Path(__file__).resolve().parent
 WORKSPACE_ROOT = APP_DIR.parent
 PREFERRED_PORTS = range(18765, 18776)
 MAX_PREVIEW_BYTES = 2 * 1024 * 1024
-STYLE_WEIGHTS = {"COMMENT_HISTORY": 3, "COMMENT_LONG": 1}
-PLACEHOLDER_NAMES = {"aaa", "bbb", "foo", "bar", "baz", "tmp", "tmp1", "temp1", "xxx", "zzz"}
+STYLE_WEIGHTS = {"COMMENT_HISTORY": 3, "COMMENT_BANNER": 2, "COMMENT_LONG": 1}
+PLACEHOLDER_NAMES = {
+    "aaa", "bbb", "foo", "bar", "baz", "tmp", "tmp1", "tmp2",
+    "temp", "temp1", "temp2", "flag", "flag1", "flag2",
+    "val1", "val2", "data", "data1", "data2", "xxx", "zzz",
+}
 
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),

@@ -259,7 +259,64 @@ def json_duplicate_keys(document):
             objects.pop()
 
 
-def extra_findings(document, opaque_name):
+BRACE_LANGUAGES = {"JavaScript / TypeScript", "C 系语言", "着色器", "PHP"}
+CONTROL_HEADER = re.compile(r"\b(?:if|else|for|while|switch|try|catch|do)\b")
+PY_CONTROL_NODES = tuple(
+    node for node in (
+        ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try,
+        getattr(ast, "Match", None),
+    )
+    if node is not None
+)
+
+
+def walk_python_nesting(node, depth=0, is_elif=False):
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        for child in ast.iter_child_nodes(node):
+            yield from walk_python_nesting(child, 0)
+        return
+    if isinstance(node, PY_CONTROL_NODES):
+        cur_depth = depth if is_elif else depth + 1
+        if not is_elif and cur_depth == 4:
+            yield node.lineno, "NESTING_DEEP", f"控制流嵌套达 {cur_depth} 层（建议 ≤ 3 层，可用早退守卫拍平）"
+        for field, value in ast.iter_fields(node):
+            if isinstance(value, list):
+                elif_branch = (
+                    isinstance(node, ast.If) and field == "orelse"
+                    and len(value) == 1 and isinstance(value[0], ast.If)
+                )
+                for item in value:
+                    if isinstance(item, ast.AST):
+                        yield from walk_python_nesting(item, cur_depth, is_elif=elif_branch)
+            elif isinstance(value, ast.AST):
+                yield from walk_python_nesting(value, cur_depth)
+        return
+    for child in ast.iter_child_nodes(node):
+        yield from walk_python_nesting(child, depth)
+
+
+def brace_nesting_findings(lines):
+    stack = []
+    ctrl_depth = 0
+    prev_non_empty = ""
+    for number, line in enumerate(lines, 1):
+        for brace in re.finditer(r"[{}]", line):
+            if brace[0] == "{":
+                before = line[:brace.start()].strip()
+                header = before if before else prev_non_empty
+                is_ctrl = bool(CONTROL_HEADER.search(header))
+                stack.append(is_ctrl)
+                if is_ctrl:
+                    ctrl_depth += 1
+                    if ctrl_depth == 4:
+                        yield number, "NESTING_DEEP", f"控制流嵌套达 {ctrl_depth} 层（建议 ≤ 3 层，可用早退守卫拍平）"
+            elif stack and stack.pop():
+                ctrl_depth -= 1
+        if line.strip():
+            prev_non_empty = line.strip()
+
+
+def extra_findings(document, opaque_name, leading_underscore_name=None, all_caps_name=None):
     if document.language == "JSON":
         yield from json_duplicate_keys(document)
         return
@@ -288,7 +345,7 @@ def extra_findings(document, opaque_name):
                 if scalar_indent is not None and indent > scalar_indent:
                     continue
                 scalar_indent = None
-                if re.search(r":\\s*[|>][-+]?\\s*(?:#.*)?$", raw_line):
+                if re.search(r":\s*[|>][-+]?\s*(?:#.*)?$", raw_line):
                     scalar_indent = indent
                 for depth in list(keys_at_indent):
                     if depth > indent or (depth == indent and raw_line.lstrip().startswith(("-", "---"))):
@@ -300,18 +357,59 @@ def extra_findings(document, opaque_name):
                         yield number, "CHECK_REDUNDANT", f"同一 YAML 映射重复配置键 {key}"
                     keys_at_indent[indent].add(key)
         return
+
+    seen_leading = set()
+    seen_caps = set()
+    skip_style_names = document.language in {"Batch", "Shell"}
     for number, line in enumerate(document.lines, 1):
         if binding:
             for match in re.finditer(binding, line, re.I if document.language == "Batch" else 0):
                 name = match["name"]
                 if opaque_name(name, line):
                     yield number, "NAME_OPAQUE", f"变量 {name}"
+                if not skip_style_names and leading_underscore_name and leading_underscore_name(name) and name not in seen_leading:
+                    seen_leading.add(name)
+                    yield number, "NAME_LEADING_UNDERSCORE", f"变量 {name}（建议去掉前导下划线）"
+                if not skip_style_names and all_caps_name and all_caps_name(name) and name not in seen_caps:
+                    seen_caps.add(name)
+                    yield number, "NAME_ALL_CAPS", f"变量或常量 {name}（建议改用小写或驼峰命名）"
+        if document.language == "Python" and leading_underscore_name:
+            for match in re.finditer(r"^[ \t]*self\.(?P<name>_[A-Za-z]\w*)[ \t]*=[^=]", line):
+                name = match["name"]
+                if leading_underscore_name(name) and name not in seen_leading:
+                    seen_leading.add(name)
+                    yield number, "NAME_LEADING_UNDERSCORE", f"属性 {name}（建议去掉前导下划线）"
         if re.search(r"[ \t]*;[ \t]*[^;\s})]", re.sub(r"\([^()]*\)", "", line)):
             yield number, "LINE_DENSE", "同一行包含多条语句"
+        if document.language == "Python" and re.search(r"\bif\b[^\n]+\belse\b[^\n]+\bif\b[^\n]+\belse\b", line):
+            yield number, "LINE_DENSE", "单行多层条件表达式，建议拆为清晰分支"
+        if document.language in BRACE_LANGUAGES and re.search(
+                r"(?<!\?)\?(?![.?:])[^:\n]+:(?!:)[^\n]*(?<!\?)\?(?![.?:])[^:\n]+:(?!:)", line):
+            yield number, "LINE_DENSE", "单行多层三元表达式，建议拆为清晰分支"
         condition = re.search(r"^\s*(?:if|elif|elseif|while)\s*\(?\s*(?:true|false|True|False)\s*(?:\)|:|\bthen\b)", line)
         repeated = re.search(r"(?<!not )(?<![.\w!])\b(?P<var>[A-Za-z_]\w*)[ \t]*(?:&&|\|\||\band\b|\bor\b)[ \t]*(?P=var)(?=\s*[:){]?[ \t]*$)", line)
-        if condition or repeated:
-            yield number, "CHECK_REDUNDANT", "条件为布尔常量" if condition else "重复检查同一个变量"
+        bool_cmp = re.search(r"(?<![=!<>])(?:===|!==|==|!=)[ \t]*(?:true|false|True|False)\b", line)
+        if condition:
+            yield number, "CHECK_REDUNDANT", "条件为布尔常量"
+        elif repeated:
+            yield number, "CHECK_REDUNDANT", "重复检查同一个变量"
+        elif bool_cmp:
+            yield number, "CHECK_REDUNDANT", "无需与布尔常量比较，可直接写条件表达式"
+        if document.language == "Python" and re.search(
+                r"(?<![.\w])(?P<n>[A-Za-z_]\w*)[ \t]+is[ \t]+not[ \t]+None[ \t]+and[ \t]+isinstance\([ \t]*(?P=n)[ \t]*,", line):
+            yield number, "CHECK_REDUNDANT", "isinstance 已排除 None"
+        if document.language == "JavaScript / TypeScript" and re.search(
+                r"(?<![.\w])(?P<n>[A-Za-z_]\w*)[ \t]*!==?[ \t]*null[ \t]*&&[ \t]*(?P=n)[ \t]+instanceof\b", line):
+            yield number, "CHECK_REDUNDANT", "instanceof 已排除 null"
+
+    if document.language == "Python":
+        try:
+            tree = ast.parse(document.source)
+        except (SyntaxError, ValueError, RecursionError):
+            return
+        yield from walk_python_nesting(tree)
+    elif document.language in BRACE_LANGUAGES:
+        yield from brace_nesting_findings(document.lines)
 
 
 def small_method_candidates(document):

@@ -11,10 +11,14 @@
   const DEFAULT_RULES = {
     COMMENT_LONG: { name: "冗长注释", weight: 2 },
     COMMENT_HISTORY: { name: "修改记录式注释", weight: 1 },
+    COMMENT_BANNER: { name: "装饰性分隔横幅", weight: 1 },
     COMMENT_CODE: { name: "被注释掉的代码", weight: 1 },
     NAME_OPAQUE: { name: "含义不清的名称", weight: 2 },
+    NAME_LEADING_UNDERSCORE: { name: "前导下划线变量名", weight: 1 },
+    NAME_ALL_CAPS: { name: "全大写变量或常量", weight: 1 },
     CHECK_REDUNDANT: { name: "明显冗余的判断", weight: 3 },
-    LINE_DENSE: { name: "同一行有多条语句", weight: 1 },
+    NESTING_DEEP: { name: "嵌套层级过深", weight: 2 },
+    LINE_DENSE: { name: "晦涩单行或多语句", weight: 1 },
     FUNC_UNUSED: { name: "未见引用的小函数", weight: 2 },
     FUNC_LOW_USE: { name: "调用一到两次的小函数", weight: 1 },
   };
@@ -29,12 +33,16 @@
     "资源配置",
   ]);
 
-  const STYLE_WEIGHTS = { COMMENT_HISTORY: 3, COMMENT_LONG: 1 };
-  const PLACEHOLDER_NAMES = new Set(["aaa", "bbb", "foo", "bar", "baz", "tmp", "tmp1", "temp1", "xxx", "zzz"]);
+  const STYLE_WEIGHTS = { COMMENT_HISTORY: 3, COMMENT_BANNER: 2, COMMENT_LONG: 1 };
+  const PLACEHOLDER_NAMES = new Set([
+    "aaa", "bbb", "foo", "bar", "baz", "tmp", "tmp1", "tmp2",
+    "temp", "temp1", "temp2", "flag", "flag1", "flag2",
+    "val1", "val2", "data", "data1", "data2", "xxx", "zzz",
+  ]);
 
   const state = {
     mode: "detecting", // "server" | "standalone"
-    model: "code-readability-v2",
+    model: "code-readability-v3",
     rules: { ...DEFAULT_RULES },
     configLanguages: new Set(DEFAULT_CONFIG_LANGUAGES),
     report: null,
@@ -971,20 +979,36 @@
   };
   const SKIP_DIRS = new Set([".git", ".godot", ".hg", ".svn", "__pycache__", ".venv", "node_modules", ".cache"]);
   const OPAQUE_NAMES = new Set([
-    "aa", "aaa", "bb", "cc", "dd", "tt", "tmp", "tmp1", "temp1", "xxx", "zzz", "foo", "bar", "baz", "tugg", "sha", "sg", "ww", "bbb",
+    "aa", "aaa", "bb", "cc", "dd", "tt", "tmp", "tmp1", "tmp2", "temp", "temp1", "temp2",
+    "flag", "flag1", "flag2", "val1", "val2", "data", "data1", "data2", "item2", "obj1", "obj2",
+    "xxx", "zzz", "foo", "bar", "baz", "tugg", "sha", "sg", "ww", "bbb",
   ]);
+  const NUMBERED_PLACEHOLDER_RE = /^(?:tmp|temp|val|var|item|flag|data|obj|res|ret|num|str|arr|list|dict)\d+$/i;
   const SHORT_MATH_NAMES = new Set(["x", "y", "z", "w", "u", "v", "i", "j", "k", "n", "r", "t", "a", "b", "d", "g", "p"]);
-  const HISTORY_RE = /^[★◆✅ ]*(?:(?:关键|核心|本次)?(?:修改|改动|新增|优化|修复)[：:]|【新增】|(?:这里|现在|原来).{0,12}(?:改成|改为|替换)|(?:删掉|删除了|已删除|新增变量|替换原有))/;
-  const CODE_COMMENT_RE = /^(?:(?:@onready\s+|static\s+)?(?:var|const|func)\s+\w+|(?:if|elif|for|while)\s+.+:|(?:[\w.$%/]+)\s*(?:\+=|-=|:=|=(?!=))\s*\S|\$[\w/]+(?:\.\w+)+\(.+\))/;
+  const HISTORY_RE = /^(?:[★◆✅ ]*(?:(?:关键|核心|本次)?(?:修改|改动|新增|优化|修复)[：:]|【新增】|(?:这里|现在|原来).{0,12}(?:改成|改为|替换)|(?:删掉|删除了|已删除|新增变量|替换原有))|\(?\d{4}[-/.]\d{1,2}(?:[-/.]\d{1,2})?\)?[ \t]*(?:修复|修改|新增|改动|优化|调整|重构|fix|fixed|update|updated|change|changed|refactor))/i;
+  const BANNER_RE = /^[=\-*~#─━═_+·•]{5,}(?:[ \t]+.{1,40}[ \t]+[=\-*~#─━═_+·•]{5,})?$/;
+  const CODE_COMMENT_RE = /^(?:(?:@onready\s+|static\s+)?(?:var|const|let|func|function)\s+\w+|(?:if|elif|for|while)\s+.+[:{]|return\s+\S|(?:[\w.$%/]+)\s*(?:\+=|-=|:=|=(?!=))\s*\S|\$[\w/]+(?:\.\w+)+\(.+\))/;
   const REDUNDANT_RULES = [
     { re: /(?<![.\w])([A-Za-z_]\w*)[ \t]*!=[ \t]*null[ \t]+and[ \t]+is_instance_valid\([ \t]*\1[ \t]*\)/, detail: "is_instance_valid 已覆盖判空" },
     { re: /(?<![.\w])([A-Za-z_]\w*)[ \t]*==[ \t]*null[ \t]+or[ \t]+not[ \t]+is_instance_valid\([ \t]*\1[ \t]*\)/, detail: "is_instance_valid 已覆盖判空" },
     { re: /\bis_instance_valid\([ \t]*([A-Za-z_]\w*)[ \t]*\)[ \t]+and[ \t]+\1[ \t]*!=[ \t]*null\b/, detail: "is_instance_valid 后再次判空" },
     { re: /\bnot[ \t]+is_instance_valid\([ \t]*([A-Za-z_]\w*)[ \t]*\)[ \t]+or[ \t]+\1[ \t]*==[ \t]*null\b/, detail: "is_instance_valid 后再次判空" },
     { re: /(?<![.\w])([A-Za-z_]\w*)[ \t]*!=[ \t]*null[ \t]+and[ \t]+\1[ \t]+is[ \t]+[A-Za-z_]\w*/, detail: "is 类型判断已排除 null" },
-    { re: /(?<!not )(?<![.\w])([A-Za-z_]\w*)[ \t]+(?:and|or)[ \t]+\1(?=[ \t]*[:)]?[ \t]*$)/, detail: "重复检查同一个变量" },
-    { re: /^[ \t]*(?:if|elif)[ \t]+(?:true|false)[ \t]*:/, detail: "条件为布尔常量" },
+    { re: /(?<!not )(?<![.\w])([A-Za-z_]\w*)[ \t]+(?:and|or|\&\&|\|\|)[ \t]+\1(?=[ \t]*[:){]?[ \t]*$)/, detail: "重复检查同一个变量" },
+    { re: /(?<![=!<>])(?:===|!==|==|!=)[ \t]*(?:true|false|True|False)\b/, detail: "无需与布尔常量比较，可直接写条件表达式" },
+    { re: /^[ \t]*(?:if|elif|elseif|while)[ \t]*\(?\s*(?:true|false|True|False)\s*(?:\)|:|\bthen\b)/, detail: "条件为布尔常量" },
+    { re: /(?<![.\w])([A-Za-z_]\w*)[ \t]+is[ \t]+not[ \t]+None[ \t]+and[ \t]+isinstance\([ \t]*\1[ \t]*,/, detail: "isinstance 已排除 None", langs: new Set(["Python"]) },
+    { re: /(?<![.\w])([A-Za-z_]\w*)[ \t]*!==?[ \t]*null[ \t]*&&[ \t]*\1[ \t]+instanceof\b/, detail: "instanceof 已排除 null", langs: new Set(["JavaScript / TypeScript"]) },
   ];
+  const STANDALONE_BRACE_LANGS = new Set(["JavaScript / TypeScript", "C 系语言", "着色器", "PHP"]);
+  const STANDALONE_CONTROL_HEADER_RE = /\b(?:if|else|for|while|switch|try|catch|do)\b/;
+  const STANDALONE_BINDINGS = {
+    Python: /^[ \t]*([A-Za-z_]\w*)\s*(?::[ \t]*[\w.\[\], |]+)?[ \t]*=[^=]/g,
+    "JavaScript / TypeScript": /\b(?:var|let|const)[ \t]+([A-Za-z_]\w*)/g,
+    "C 系语言": /\b(?:int|bool|double|float|char|string|auto|var|let|const|long|short)[ \t]+([A-Za-z_]\w*)(?=[ \t]*(?:[:=;,)\n]|$))/g,
+    "着色器": /\b(?:float|int|uint|bool|[biu]?vec[234]|mat[234]|sampler2D)[ \t]+([A-Za-z_]\w*)(?=[ \t]*(?:[:=;,)]|$))/g,
+    Lua: /\blocal[ \t]+([A-Za-z_]\w*)[ \t]*(?:=|,|$)/g,
+  };
 
   function displayWidth(text) {
     let width = 0;
@@ -1012,7 +1036,8 @@
     const bare = name.replace(/^_+|_+$/g, "");
     if (!bare) return false;
     if (bare === "bar" && /\b(?:Texture)?ProgressBar\b/.test(context)) return false;
-    if (OPAQUE_NAMES.has(bare.toLowerCase())) return true;
+    if (OPAQUE_NAMES.has(bare.toLowerCase()) || NUMBERED_PLACEHOLDER_RE.test(bare)) return true;
+    if (bare.length >= 36 || bare.split("_").filter(Boolean).length >= 6) return true;
     if (bare.length === 1 && /^[A-Za-z]$/.test(bare)) {
       if (
         SHORT_MATH_NAMES.has(bare) &&
@@ -1027,8 +1052,21 @@
     return /^([a-z])\1{2,}$/.test(bare);
   }
 
+  function isLeadingUnderscoreName(name) {
+    return name.startsWith("_") && name !== "_" && !(name.startsWith("__") && name.endsWith("__"));
+  }
+
+  function isAllCapsName(name) {
+    if (!/^[A-Z][A-Z0-9_]+$/.test(name)) return false;
+    let upper = 0;
+    for (const ch of name) {
+      if (ch >= "A" && ch <= "Z") upper += 1;
+    }
+    return upper >= 2;
+  }
+
   function stripStringsForScan(line) {
-    return line.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, "S");
+    return line.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g, "S");
   }
 
   function analyzeStandaloneText(rel, language, text) {
@@ -1037,7 +1075,20 @@
     const fileFindings = [];
     const slashCommentLangs = new Set(["着色器", "JavaScript / TypeScript", "C 系语言", "PHP", "Web 样式"]);
     const useSlash = slashCommentLangs.has(language);
+    const seenLeading = new Set();
+    const seenCaps = new Set();
+    const skipStyleNames = language === "Batch" || language === "Shell";
     let block = [];
+    let prevNonEmpty = "";
+
+    // Indentation / brace nesting trackers
+    const indentNest = language === "GDScript" || language === "Python";
+    let funcBaseIndent = null;
+    let indentStep = 4;
+    let inDeepIndent = false;
+    const indentCtrlStack = []; // for Python/GDScript: { indent, isElif }
+    const braceStack = [];
+    let braceCtrlDepth = 0;
 
     function flushBlock() {
       if (block.length >= 4) {
@@ -1065,11 +1116,17 @@
       if (isHashComment || isSlashComment) {
         if (block.length && lineNo !== block[block.length - 1].line + 1) flushBlock();
         const body = isHashComment ? trimmed.replace(/^#+/, "").trim() : trimmed.replace(/^\/+/, "").trim();
+        const isDocComment = (isHashComment && trimmed.startsWith("##")) || (isSlashComment && trimmed.startsWith("///"));
         if (!body || /SPDX-License-Identifier|copyright|许可证/i.test(body)) {
           flushBlock();
           continue;
         }
-        if (isHashComment && !trimmed.startsWith("##") && CODE_COMMENT_RE.test(body)) {
+        if (!isDocComment && BANNER_RE.test(body)) {
+          fileFindings.push({ path: rel, line: lineNo, rule: "COMMENT_BANNER", points: 1, detail: body.slice(0, 70) });
+          flushBlock();
+          continue;
+        }
+        if (!isDocComment && CODE_COMMENT_RE.test(body)) {
           fileFindings.push({ path: rel, line: lineNo, rule: "COMMENT_CODE", points: 1, detail: body.slice(0, 70) });
           flushBlock();
           continue;
@@ -1087,26 +1144,145 @@
 
       flushBlock();
       const cleanLine = stripStringsForScan(rawLine);
+      const cleanTrimmed = cleanLine.trim();
 
       if (language === "GDScript") {
-        const varMatch = cleanLine.match(/\bvar[ \t]+([A-Za-z_]\w*)/);
-        if (varMatch && isOpaqueName(varMatch[1], trimmed)) {
-          fileFindings.push({ path: rel, line: lineNo, rule: "NAME_OPAQUE", points: 2, detail: `变量 ${varMatch[1]}` });
-        }
-        for (const rRule of REDUNDANT_RULES) {
-          if (rRule.re.test(cleanLine)) {
-            fileFindings.push({ path: rel, line: lineNo, rule: "CHECK_REDUNDANT", points: 3, detail: rRule.detail });
+        const exported = cleanLine.includes("@export") || (prevNonEmpty.includes("@export") && !/\b(?:var|const)\b/.test(prevNonEmpty));
+        const declRe = /\b(var|const)[ \t]+([A-Za-z_]\w*)/g;
+        let m;
+        while ((m = declRe.exec(cleanLine)) !== null) {
+          const kind = m[1];
+          const name = m[2];
+          if (!exported && isLeadingUnderscoreName(name) && !seenLeading.has(name)) {
+            seenLeading.add(name);
+            fileFindings.push({ path: rel, line: lineNo, rule: "NAME_LEADING_UNDERSCORE", points: 1, detail: `变量 ${name}（建议去掉前导下划线）` });
+          }
+          if (!exported && isAllCapsName(name) && !seenCaps.has(name)) {
+            seenCaps.add(name);
+            const label = kind === "const" ? "常量" : "变量";
+            fileFindings.push({ path: rel, line: lineNo, rule: "NAME_ALL_CAPS", points: 1, detail: `${label} ${name}（建议改用小写蛇形命名）` });
+          }
+          if (isOpaqueName(name, trimmed)) {
+            fileFindings.push({ path: rel, line: lineNo, rule: "NAME_OPAQUE", points: 2, detail: `变量 ${name}` });
           }
         }
-      } else if (language === "Python") {
-        const assignMatch = cleanLine.match(/^[ \t]*([A-Za-z_]\w*)[ \t]*=/);
-        if (assignMatch && isOpaqueName(assignMatch[1], trimmed)) {
-          fileFindings.push({ path: rel, line: lineNo, rule: "NAME_OPAQUE", points: 2, detail: `变量 ${assignMatch[1]}` });
+      } else if (!skipStyleNames && STANDALONE_BINDINGS[language]) {
+        const bRe = new RegExp(STANDALONE_BINDINGS[language].source, STANDALONE_BINDINGS[language].flags);
+        let m;
+        while ((m = bRe.exec(cleanLine)) !== null) {
+          const name = m[1];
+          if (isOpaqueName(name, trimmed)) {
+            fileFindings.push({ path: rel, line: lineNo, rule: "NAME_OPAQUE", points: 2, detail: `变量 ${name}` });
+          }
+          if (isLeadingUnderscoreName(name) && !seenLeading.has(name)) {
+            seenLeading.add(name);
+            fileFindings.push({ path: rel, line: lineNo, rule: "NAME_LEADING_UNDERSCORE", points: 1, detail: `变量 ${name}（建议去掉前导下划线）` });
+          }
+          if (isAllCapsName(name) && !seenCaps.has(name)) {
+            seenCaps.add(name);
+            fileFindings.push({ path: rel, line: lineNo, rule: "NAME_ALL_CAPS", points: 1, detail: `变量或常量 ${name}（建议改用小写或驼峰命名）` });
+          }
+        }
+        if (language === "Python") {
+          const selfRe = /^[ \t]*self\.(_[A-Za-z]\w*)[ \t]*=[^=]/g;
+          let sm;
+          while ((sm = selfRe.exec(cleanLine)) !== null) {
+            const name = sm[1];
+            if (isLeadingUnderscoreName(name) && !seenLeading.has(name)) {
+              seenLeading.add(name);
+              fileFindings.push({ path: rel, line: lineNo, rule: "NAME_LEADING_UNDERSCORE", points: 1, detail: `属性 ${name}（建议去掉前导下划线）` });
+            }
+          }
         }
       }
 
-      if ((language === "GDScript" || language === "Python") && /;[ \t]*\S/.test(cleanLine)) {
+      for (const rRule of REDUNDANT_RULES) {
+        if (rRule.langs && !rRule.langs.has(language)) continue;
+        if (rRule.re.test(cleanLine)) {
+          fileFindings.push({ path: rel, line: lineNo, rule: "CHECK_REDUNDANT", points: 3, detail: rRule.detail });
+        }
+      }
+
+      const noParens = cleanLine.replace(/\([^()]*\)/g, "");
+      if (/[ \t]*;[ \t]*[^;\s})]/.test(noParens)) {
         fileFindings.push({ path: rel, line: lineNo, rule: "LINE_DENSE", points: 1, detail: "请用独立行展示每条语句" });
+      }
+      if ((language === "GDScript" || language === "Python") && /\bif\b[^\n]+\belse\b[^\n]+\bif\b[^\n]+\belse\b/.test(cleanLine)) {
+        fileFindings.push({ path: rel, line: lineNo, rule: "LINE_DENSE", points: 1, detail: "单行多层条件表达式，建议拆为清晰分支" });
+      } else if (STANDALONE_BRACE_LANGS.has(language) && /(?<!\?)\?(?![.?:])[^:\n]+:(?!:)[^\n]*(?<!\?)\?(?![.?:])[^:\n]+:(?!:)/.test(cleanLine)) {
+        fileFindings.push({ path: rel, line: lineNo, rule: "LINE_DENSE", points: 1, detail: "单行多层三元表达式，建议拆为清晰分支" });
+      }
+
+      // Nesting depth tracking
+      if (indentNest && cleanTrimmed) {
+        const expanded = rawLine.replace(/\t/g, "    ");
+        const indent = expanded.length - expanded.trimStart().length;
+        const isDef = language === "GDScript"
+          ? /^(?:static[ \t]+)?func[ \t]+/.test(cleanTrimmed)
+          : /^(?:async[ \t]+)?def[ \t]+/.test(cleanTrimmed);
+        if (isDef) {
+          funcBaseIndent = indent;
+          indentStep = 4;
+          inDeepIndent = false;
+          indentCtrlStack.length = 0;
+        } else if (funcBaseIndent !== null) {
+          if (indent <= funcBaseIndent) {
+            funcBaseIndent = null;
+            inDeepIndent = false;
+            indentCtrlStack.length = 0;
+          } else {
+            if (indent - funcBaseIndent < indentStep && indent - funcBaseIndent >= 2) {
+              indentStep = indent - funcBaseIndent;
+            }
+            while (indentCtrlStack.length && indentCtrlStack[indentCtrlStack.length - 1] > indent) {
+              indentCtrlStack.pop();
+            }
+            const isCtrl = language === "GDScript"
+              ? /^(?:if|for|while|match)\b/.test(cleanTrimmed)
+              : /^(?:if|for|async[ \t]+for|while|with|async[ \t]+with|try|match)\b/.test(cleanTrimmed);
+            const isContinuation = /^(?:elif|else|except|finally)\b/.test(cleanTrimmed);
+            if (!isContinuation) {
+              while (indentCtrlStack.length && indentCtrlStack[indentCtrlStack.length - 1] === indent) {
+                indentCtrlStack.pop();
+              }
+            }
+            if (isCtrl) {
+              indentCtrlStack.push(indent);
+              const depth = indentCtrlStack.length;
+              if (depth <= 3) {
+                inDeepIndent = false;
+              } else if (!inDeepIndent) {
+                inDeepIndent = true;
+                fileFindings.push({ path: rel, line: lineNo, rule: "NESTING_DEEP", points: 2, detail: `控制流嵌套达 ${depth} 层（建议 ≤ 3 层，可用早退守卫拍平）` });
+              }
+            } else if (indentCtrlStack.length <= 3) {
+              inDeepIndent = false;
+            }
+          }
+        }
+      } else if (STANDALONE_BRACE_LANGS.has(language) && cleanTrimmed) {
+        const braceRe = /[{}]/g;
+        let bm;
+        while ((bm = braceRe.exec(cleanLine)) !== null) {
+          if (bm[0] === "{") {
+            const before = cleanLine.slice(0, bm.index).trim();
+            const header = before || prevNonEmpty;
+            const isCtrl = STANDALONE_CONTROL_HEADER_RE.test(header);
+            braceStack.push(isCtrl);
+            if (isCtrl) {
+              braceCtrlDepth += 1;
+              if (braceCtrlDepth === 4) {
+                fileFindings.push({ path: rel, line: lineNo, rule: "NESTING_DEEP", points: 2, detail: `控制流嵌套达 ${braceCtrlDepth} 层（建议 ≤ 3 层，可用早退守卫拍平）` });
+              }
+            }
+          } else if (braceStack.length && braceStack.pop()) {
+            braceCtrlDepth -= 1;
+          }
+        }
+      }
+
+      if (cleanTrimmed) {
+        prevNonEmpty = cleanTrimmed;
       }
     }
     flushBlock();
